@@ -1,18 +1,31 @@
 // Effects in the world (Phase 3 M9): muzzle flashes and their light, tracers, bullet marks, debris from
-// broken panels (Phase 4), EMP darts' bursts (Phase 7), and a sound hook. Fed by our own fresh predictions (the session never reports replayed ticks, so a correction never
+// broken panels (Phase 4), EMP darts' bursts (Phase 7), and what's heard of them (Phase 11: the sink is audio/gameAudio.ts,
+// told the moment each is drawn, so a shot's sound, flash and tracer go together). Fed by our own fresh predictions (the session never reports replayed ticks, so a correction never
 // repeats an effect) and by the server's events, which are drawn when the frame on screen reaches the tick
 // they happened at. A suppressor hides the flash and the tracer (weapons_notes.md §4.4). Placeholders.
 // Every effect object is made up front and reused, so the pools never grow and their shaders can be
 // compiled at load (renderer.compile also prepares hidden objects): a shader first compiled at a shot
 // stalls that frame, and with it the shot's input.
 import * as THREE from "three";
-import { cellWorld, kindId, L_CORE, L_STEEL, raycastLevel, STEEL_PLATE_M, type GameEvent, type IndexedOp, type PanelChange, type Sim, type SimEvent, type Vec3 } from "@redmond/shared";
+import { cellWorld, kindId, L_CORE, L_STEEL, raycastLevel, STEEL_PLATE_M, type GameEvent, type IndexedOp, type LevelHit, type PanelChange, type Sim, type SimEvent, type Vec3 } from "@redmond/shared";
 
-/** Where sounds will go (Phase 11 adds audio); a no-op until then. */
+/**
+ * What's heard of what this draws (Phase 11, audio/gameAudio.ts), told as it's drawn. Your own shots and gadgets are
+ * heard from your prediction (audio/gameAudio.ts ownEvents), so of a shot of yours only its pellets' ends come here.
+ */
 export interface AudioSink {
-  play(name: "shot" | "suppressedShot" | "dry" | "reload" | "knife" | "hit" | "kill", at?: Vec3): void;
+  /** A shot drawn now from its muzzle (anyone's: the sink leaves your own alone). */
+  shot(pawnId: number, slot: number, suppressed: boolean, from: Vec3): void;
+  /** One of that shot's pellets ended at `end`, going along `dir`: on the level (where its mark goes) or not (a body, the air). */
+  impact(pawnId: number, end: Vec3, dir: Vec3, hit: LevelHit | null): void;
+  /** A gadget went off. */
+  blast(kind: number, pos: Vec3): void;
+  /** An EMP dart's burst. */
+  emp(pos: Vec3): void;
+  /** A round from a gadget in someone's hands (Ohm's pistol), from where it's drawn. */
+  round(pawnId: number, from: Vec3): void;
 }
-export const SILENT: AudioSink = { play() {} };
+export const SILENT: AudioSink = { shot() {}, impact() {}, blast() {}, emp() {}, round() {} };
 
 const MAX_DECALS = 64;
 const TRACERS = 32;
@@ -179,6 +192,7 @@ export class FxBus {
    * extinguisher a white burst; a metal detector destroyed, sparks. Smoke draws nothing here (its cloud is the table's).
    */
   private blast(kind: number, pos: Vec3, now: number) {
+    this.audio.blast(kind, pos);
     const id = kindId(kind) ?? "";
     const d = this.sim.data.gadgets.get(id);
     const at = new THREE.Vector3(pos[0], pos[1], pos[2]);
@@ -213,8 +227,7 @@ export class FxBus {
       const ball = this.emps.take(now, EMP_MS);
       ball.position.copy(at);
       ball.scale.setScalar(d?.emp?.radiusM ?? 0.3);
-    } else return;
-    this.audio.play("shot", pos);
+    }
   }
 
   /** Panel ops just applied (from the server): a few chunks from the cells each one knocked out. */
@@ -245,14 +258,7 @@ export class FxBus {
   own(events: readonly SimEvent[], ownPawns: readonly number[], muzzle: () => THREE.Vector3, now: number, suppressed: (slot: number) => boolean) {
     for (const e of events) {
       if (!("pawnId" in e) || !ownPawns.includes(e.pawnId)) continue;
-      if (e.kind === "shot") {
-        const quiet = suppressed(e.slot);
-        this.audio.play(quiet ? "suppressedShot" : "shot", e.origin);
-        if (!quiet) this.light(muzzle(), now);
-      } else if (e.kind === "dry") this.audio.play("dry");
-      else if (e.kind === "reload") this.audio.play("reload");
-      else if (e.kind === "meleeImpact") this.audio.play("knife", e.origin);
-      else if (e.kind === "gshot") this.audio.play("suppressedShot", e.origin);
+      if (e.kind === "shot" && !suppressed(e.slot)) this.light(muzzle(), now);
     }
   }
 
@@ -262,8 +268,8 @@ export class FxBus {
       if (e.kind === "shotFx") {
         this.pending.push({ tick, e });
         if (this.pending.length > MAX_PENDING) this.pending.shift();
-      } else if (e.kind === "hitConfirm") this.audio.play(e.killed ? "kill" : "hit");
-      else if (e.kind === "emp") {
+      } else if (e.kind === "emp") {
+        this.audio.emp(e.pos);
         const ball = this.emps.take(performance.now(), EMP_MS);
         ball.position.set(e.pos[0], e.pos[1], e.pos[2]);
         ball.scale.setScalar(this.sim.data.intel.armouredCamera.dartRadiusM);
@@ -285,13 +291,16 @@ export class FxBus {
       if (renderTick - tick > STALE_TICKS) continue;
       const from = own ? ownMuzzle() : muzzleOf(e.pawnId);
       if (!from) continue;
-      for (const end of e.ends) this.mark(from, end);
+      this.audio.shot(e.pawnId, e.slot, e.suppressed, [from.x, from.y, from.z]);
+      for (const end of e.ends) {
+        const { hit, dir } = this.mark(from, end);
+        this.audio.impact(e.pawnId, end, dir, hit);
+      }
       if (e.suppressed && !own) continue;
       for (const end of e.ends) this.tracer(from, end, own, now);
       if (!own) {
         this.flashes.take(now, 50).position.copy(from);
         this.light(from, now);
-        this.audio.play("shot", [from.x, from.y, from.z]);
       }
     }
     // A round's streak from the shooter's hand to where it stopped, and its EMP's burst there (R3, Ohm's pistol).
@@ -299,7 +308,7 @@ export class FxBus {
       const own = ownPawns.includes(e.pawnId);
       const from = own ? ownMuzzle() : muzzleOf(e.pawnId);
       if (from) this.tracer(from, e.end, own, now);
-      if (from && !own) this.audio.play("suppressedShot", [from.x, from.y, from.z]);
+      if (from) this.audio.round(e.pawnId, [from.x, from.y, from.z]);
       if (!e.burst) continue;
       const ball = this.emps.take(now, EMP_MS);
       ball.position.set(e.end[0], e.end[1], e.end[2]);
@@ -363,17 +372,19 @@ export class FxBus {
 
   /**
    * A bullet mark where the pellet ended, if it ended on the level (players don't keep marks). A panel shows
-   * its real hole instead, except steel, which keeps marks.
+   * its real hole instead, except steel, which keeps marks. Returns what it ended on (null: not the level) and the
+   * way it was going.
    */
-  private mark(from: THREE.Vector3, end: Vec3) {
+  private mark(from: THREE.Vector3, end: Vec3): { hit: LevelHit | null; dir: Vec3 } {
     const to = new THREE.Vector3(...end);
     const dir = to.clone().sub(from);
     const len = dir.length();
-    if (len < 0.1) return;
+    if (len < 0.1) return { hit: null, dir: [0, 0, -1] };
     dir.divideScalar(len);
     const start = to.clone().addScaledVector(dir, -0.08);
     const hit = raycastLevel(this.sim, [start.x, start.y, start.z], [dir.x, dir.y, dir.z], 0.16);
-    if (!hit || (hit.panel && hit.panel.crossing.layer !== L_STEEL)) return;
+    const out = { hit, dir: [dir.x, dir.y, dir.z] as Vec3 };
+    if (!hit || (hit.panel && hit.panel.crossing.layer !== L_STEEL)) return out;
     const d = this.decals[this.nextDecal];
     this.nextDecal = (this.nextDecal + 1) % MAX_DECALS;
     const n = new THREE.Vector3(...hit.normal);
@@ -389,5 +400,6 @@ export class FxBus {
     if (group && d.parent !== group) group.add(d); // the groups sit at the origin: the position holds
     d.lookAt(d.position.clone().add(n));
     d.visible = true;
+    return out;
   }
 }

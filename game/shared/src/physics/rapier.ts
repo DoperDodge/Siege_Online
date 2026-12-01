@@ -73,6 +73,8 @@ export const QUERY_BULLET = groups(G_PLAYER, G_STATIC | G_GADGET);
 export const QUERY_SIGHT = groups(G_PLAYER, G_STATIC | G_PROP | G_GADGET);
 /** Query filter for a stun's flash: sight's, through a deployable shield's slits (Fandom). */
 export const QUERY_FLASH = groups(G_PLAYER, G_STATIC | G_PROP);
+/** Query filter for sound going straight (audio/acoustics.ts): the level's solids and props; panels are crossed cell by cell. */
+export const QUERY_SOUND = groups(G_PLAYER, G_STATIC | G_PROP);
 /** Query filter that only sees props with a class. */
 export const QUERY_PROPS = groups(G_PLAYER, G_PROP);
 /** Query filter that only sees players. */

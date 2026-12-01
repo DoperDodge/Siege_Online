@@ -132,10 +132,17 @@ describe("the guns (gun_kit.json, render/gunKit.ts)", () => {
   });
 });
 
-/** Counts what the effects bus asks to be heard: one sound per effect it fires. */
+/** Counts what the effects bus asks to be heard (Phase 11): a shot as it's drawn, each of its pellets' ends, blasts, bursts. */
 function ear(): AudioSink & { heard: string[] } {
   const heard: string[] = [];
-  return { heard, play: (name) => void heard.push(name) };
+  return {
+    heard,
+    shot: (_pawn, _slot, suppressed) => void heard.push(suppressed ? "suppressedShot" : "shot"),
+    impact: (_pawn, _end, _dir, hit) => void heard.push(hit ? "impact" : "miss"),
+    blast: () => void heard.push("blast"),
+    emp: () => void heard.push("emp"),
+    round: () => void heard.push("round"),
+  };
 }
 
 /** A level with its queries ready, and a point on a wall straight ahead of (0, 1.2, 4) along +Z. */
@@ -187,7 +194,8 @@ describe("effects bus", () => {
     fx.server(200, [{ kind: "shotFx", pawnId: 5, slot: 0, suppressed: true, ends: [[wall[0] + 0.3, wall[1], wall[2]]] }]);
     fx.update(1000, 200, [1], at, at);
     expect(fx.counts).toMatchObject({ tracersShown: 0, flashesShown: 0, lightsOn: 0, decalsShown: 2 });
-    expect(audio.heard).toEqual(["shot"]); // the suppressed one: no sound hook until audio arrives (Phase 11)
+    // Each heard as it's drawn (the suppressed one too, quieter: audio/gameAudio.ts), and where each pellet ended (the wall).
+    expect(audio.heard).toEqual(["shot", "impact", "suppressedShot", "impact"]);
   });
 
   it("a map puts each bullet mark in the group it names for the mark's height and surface (its storey)", async () => {
@@ -281,7 +289,8 @@ describe("no repeated effects when a correction replays our inputs", () => {
     expect(session.stats.corrections).toBe(corrections + 1);
     expect(simulated).toBeGreaterThanOrEqual(2); // predicted, then simulated again in the correction's replay
     expect(local.flat().filter((e) => e.kind === "shot")).toHaveLength(1);
-    expect(audio.heard.filter((n) => n === "shot")).toHaveLength(1);
+    // Our own shot is heard from those local events (audio/gameAudio.ts ownEvents), once; the effects bus adds none of it.
+    expect(audio.heard.filter((n) => n === "shot")).toHaveLength(0);
   });
 
   it("a broken panel throws a few chunks that fall and are gone within a second; the pool never grows", async () => {

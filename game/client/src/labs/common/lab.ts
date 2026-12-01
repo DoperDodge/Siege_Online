@@ -112,6 +112,7 @@ import { PanelView } from "../../render/panelView.js";
 import { StoreyView, type Palette } from "../../render/storeyView.js";
 import { MapMarkers } from "../../render/mapMarkers.js";
 import { FxBus } from "../../render/fxBus.js";
+import { applySound, startAudio } from "../../audio/start.js";
 import { Viewmodel } from "../../render/viewmodel.js";
 import { AmmoHud } from "../../ui/ammo.js";
 import { adsFov, Crosshair, spreadGapPx } from "../../ui/crosshair.js";
@@ -444,7 +445,23 @@ export async function startLab(o: LabOptions): Promise<void> {
   /** The gun in your hands (drawn over the world) and the world's effects: flashes, tracers, bullet marks. */
   const viewmodel = new Viewmodel(data);
   viewmodel.setAspect(camera.aspect);
-  const fx = new FxBus(scene, sim, undefined, storeyView ? (y, normalY) => storeyView.markGroup(y, normalY) : undefined);
+  /** The bodies as drawn this frame (drawBodies): what their footsteps, reloads and ropes follow. */
+  const drawnStates = new Map<number, PawnState>();
+  /** The gadget table's clock as it was drawn this frame (gadgetModels.update): what thrown gadgets' bounces follow. */
+  let gadgetTicks = { render: 0, now: 0 };
+  /** The game's sounds (Phase 11, audio/DESIGN.md), or null where the browser has no Web Audio. */
+  const audio = startAudio(
+    {
+      sim,
+      ownPawns: () => ctrl.pawnIds,
+      viewedPawn: () => sim.viewedPawnId(ctrl.id),
+      drawn: (id) => drawnStates.get(id) ?? null,
+      ticks: () => gadgetTicks,
+      me: () => ctrl.id,
+    },
+    settings,
+  );
+  const fx = new FxBus(scene, sim, audio ?? undefined, storeyView ? (y, normalY) => storeyView.markGroup(y, normalY) : undefined);
   const laserDots = new Map<number, THREE.Sprite>();
   const laserMat = new THREE.SpriteMaterial({ color: 0xff2a2a, depthTest: true, transparent: true, opacity: 0.95 });
   // Every shader the effects use is readied now, not in the middle of the first shot (warmShaders).
@@ -949,6 +966,12 @@ export async function startLab(o: LabOptions): Promise<void> {
         <p class="note">Drawing now: ${QUALITY_NAMES[quality]}${params.has("gfx") || params.has("lowgfx") ? " (set by the link)" : ""}. A change takes effect when the page next loads.</p>
         <label><input type="checkbox" data-bool="ambientOcclusion" ${settings.ambientOcclusion ? "checked" : ""}> Ambient occlusion: darker where surfaces meet, at once (costs frame rate)</label>
       </section>
+      <section><h3>Sound</h3>
+        <label>Volume <input type="range" min="0" max="1" step="0.05" value="${settings.masterVolume}" data-num="masterVolume"><output>${Math.round(settings.masterVolume * 100)}%</output></label>
+        <label>Hit and kill ticks <input type="range" min="0" max="1" step="0.05" value="${settings.uiVolume}" data-num="uiVolume"><output>${Math.round(settings.uiVolume * 100)}%</output></label>
+        <label><input type="checkbox" data-bool="hrtf" ${settings.hrtf ? "checked" : ""}> Headphones: sound placed all round you (HRTF); off for speakers</label>
+        <p class="note">${audio ? "Real recordings, all CC0 (ASSET_SOURCES.md). Through a wall a sound is muffled; round by a door it's clearer, and seems to come from the door." : "This browser has no Web Audio: the game is silent."}</p>
+      </section>
       <p class="note">Press <kbd>F1</kbd> for the key list and what to try.</p>`;
     pause.querySelector(".resume")?.addEventListener("click", resume);
     pause.querySelector<HTMLSelectElement>("select[data-gfx]")?.addEventListener("change", (e) => {
@@ -1005,7 +1028,11 @@ export async function startLab(o: LabOptions): Promise<void> {
         (settings as unknown as Record<string, number>)[inp.dataset.num!] = Number(inp.value);
         applySettings();
         inp.nextElementSibling!.textContent =
-          inp.dataset.num === "fovVertical" ? `${settings.fovVertical}° (${horizontalFov(settings.fovVertical, camera.aspect).toFixed(0)}° horizontal)` : Number(inp.value).toFixed(inp.dataset.num === "sensitivity" ? 3 : 2);
+          inp.dataset.num === "fovVertical"
+            ? `${settings.fovVertical}° (${horizontalFov(settings.fovVertical, camera.aspect).toFixed(0)}° horizontal)`
+            : inp.dataset.num!.endsWith("Volume")
+              ? `${Math.round(Number(inp.value) * 100)}%`
+              : Number(inp.value).toFixed(inp.dataset.num === "sensitivity" ? 3 : 2);
       }),
     );
     pause.querySelectorAll<HTMLInputElement>("[data-zoom]").forEach((inp) =>
@@ -1044,6 +1071,7 @@ export async function startLab(o: LabOptions): Promise<void> {
   function applySettings() {
     saveSettings(settings);
     controls.setSettings(settings);
+    applySound(audio, settings);
     camera.fov = settings.fovVertical;
     camera.updateProjectionMatrix();
   }
@@ -1394,12 +1422,14 @@ export async function startLab(o: LabOptions): Promise<void> {
     // Online, the tick period stretches or shrinks a few percent so our inputs reach the server just
     // before it needs them (clock sync, PLAN §5).
     const period = net ? DT * net.session.tickScale() : DT;
+    audio?.beginTicks();
     if (live)
       while (acc >= period) {
         acc -= period;
         tick();
       }
     else acc = 0;
+    audio?.endTicks(acc, elapsed);
     controls.applyLimits();
     const alpha = acc / period;
 
@@ -1437,6 +1467,7 @@ export async function startLab(o: LabOptions): Promise<void> {
     // feed blocker shows on our drones and cameras.
     gadgetModels.view = { thermal: onCamera && sim.armouredCamAt(ctrl.cam - 1) !== null, team: ctrl.team, tool: onCamera || sim.pawns.get(sim.viewedPawnId(ctrl.id))?.kind === PawnKind.Drone };
     gadgetModels.update(net ? renderTick : sim.tick + alpha, serverNow, ctrl.id);
+    gadgetTicks = { render: net ? renderTick : sim.tick + alpha, now: serverNow };
     poseOutline();
     // A Armoured Camera's thermal view: the world tinted, bodies glowing white.
     const thermal = onCamera && sim.armouredCamAt(ctrl.cam - 1) !== null;
@@ -1572,6 +1603,8 @@ export async function startLab(o: LabOptions): Promise<void> {
     const workMs = performance.now() - workFrom + (net?.takeHandleMs() ?? 0);
     stats.frame(now, workMs, renderer.info.render.calls, renderer.info.render.triangles, drawMs);
     perfLog?.push({ workMs, calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, panelMs, drawMs });
+    // What's heard, from where the camera is now, of the bodies and gadgets as they were drawn.
+    audio?.frame(now, camera);
     requestAnimationFrame(frame);
   }
 
@@ -1581,10 +1614,12 @@ export async function startLab(o: LabOptions): Promise<void> {
    */
   function drawBodies(alpha: number, renderTick: number, eyesId: number, outside: boolean, replay = false) {
     syncPawnViews();
+    drawnStates.clear();
     for (const pawn of sim.pawns.values()) {
       const v = pawnViews.get(pawn.id)!;
       // A killcam replay draws your own body as it was then (its trail).
       const rs = pawn.proxy ? net!.session.remoteAt(pawn.id, renderTick) : replay ? (ownAt(pawn.id, renderTick) ?? interpolated(pawn, alpha)) : interpolated(pawn, alpha);
+      if (rs) drawnStates.set(pawn.id, rs);
       // On a map, a body on a storey hidden over yours is hidden with it.
       const drawn = rs !== null && (storeyView?.draws(rs.y) ?? true);
       v.body.visible = drawn;
@@ -2054,6 +2089,26 @@ export async function startLab(o: LabOptions): Promise<void> {
       },
       get walking() {
         return walkPath && { k: walkPath.k, ticks: walkPath.ticks, done: walkPath.done };
+      },
+      /**
+       * The sound (Phase 11, tools/e2e/audio-lab.mjs): what's loaded and playing, the voices started lately (each
+       * sound's id, the context time it starts, where it's placed, its level in dB), the context's clock, and the
+       * level a placed sound would have from a point (null: not heard).
+       */
+      audio: audio && {
+        get stats() {
+          return audio.stats;
+        },
+        get log() {
+          return audio.engine.log;
+        },
+        get time() {
+          return audio.engine.now;
+        },
+        get state() {
+          return audio.engine.ctx.state;
+        },
+        levelAt: (id: string, pos: [number, number, number]) => audio.levelAt(id, pos),
       },
       /** Shadow-map redraws so far (tools/e2e/millrace.mjs checks a lost and restored context asks for one). */
       get shadowDraws() {
@@ -2735,6 +2790,7 @@ export async function startLab(o: LabOptions): Promise<void> {
 
   function onWeaponEvents(events: readonly SimEvent[]) {
     gadgetModels.onLocalEvents(events, net ? net.session.serverTick() : sim.tick);
+    audio?.ownEvents(events);
     fx.own(events, ctrl.pawnIds, ownMuzzle, performance.now(), (slot) => possessed()?.loadout?.weapons[slot].suppressed ?? false);
     for (const e of events) {
       if (e.kind === "shot" && e.pawnId === ctrl.possessedPawnId) viewmodel.shot(performance.now(), possessed().loadout?.weapons[e.slot].suppressed ?? false);
@@ -2803,6 +2859,7 @@ export async function startLab(o: LabOptions): Promise<void> {
   function onGameEvents(tick: number, events: GameEvent[]) {
     const me = net!.session.you;
     fx.server(tick, events);
+    audio?.server(events);
     for (const fn of hooks.events) fn(tick, events);
     for (const e of events) {
       recentEvents.push(e);
@@ -3317,6 +3374,9 @@ export async function startLab(o: LabOptions): Promise<void> {
   }
 
   gameEvents = onGameEvents;
-  panelEvents = (ops, changes) => fx.panels(ops, changes, performance.now());
+  panelEvents = (ops, changes) => {
+    fx.panels(ops, changes, performance.now());
+    audio?.panels(ops, changes);
+  };
   requestAnimationFrame(frame);
 }
