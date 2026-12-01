@@ -44,8 +44,9 @@ rooms' reverb. This document is how it's built; DECISIONS D-204 to D-206 record 
 - **Bullets** meeting things, where their marks go: concrete and brick, wood, metal (with ricochets), glass, soft
   things, and bodies.
 - **Bodies**:
-  - footsteps by the floor's look (wood, concrete, carpet, tile, metal, gravel, grass, §6) and by how the body moves:
-    a sprint louder, a walk as it is, a slow walk or aimed walk quieter, a crouched walk quieter still, a slow crouch hardly heard;
+  - footsteps by the floor's look (wood, concrete, carpet, tile, metal, gravel, grass, §6) and by how the body moves,
+    louder the faster it goes (not in steps: others' speed is read off their drawn moves): a sprint 3 dB over a walk, a
+    slow walk 7 under, an aimed walk between, a crouched walk 9 under, a slow crouch 14;
   - prone, a crawl's rustle; landings from a fall; a ladder's rungs; a rope's slide every metre on it, and its hook;
     vaults; stance and lean changes; knives; bodies falling.
 - **Gadgets**: the pin as a grenade comes out, the throw, a clink at each bounce where it bounced, a placed device's

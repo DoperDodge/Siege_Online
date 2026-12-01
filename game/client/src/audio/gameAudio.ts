@@ -71,9 +71,8 @@ const FAR_M = 45;
 const BODY_HIT_M = 0.6;
 /** At most this many impacts a shot (a shotgun's eight pellets aren't eight clicks). */
 const IMPACTS_PER_SHOT = 2;
-/** Footsteps: none below this speed (m/s); a slow walk (Alt, aiming) below SLOW (a walk is 2.85–3.1 m/s, data/movement.json). */
+/** Footsteps: none below this speed (m/s). */
 const STEP_MIN_SPEED = 0.6;
-const SLOW_SPEED = 2.4;
 /** Faster than any body runs (m/s): a drawn body moving so fast was put there (a teleport, a correction's glide), not walking. */
 const MAX_RUN_SPEED = 8;
 /** A ladder's rung every this far climbed (m); a rope's slide every this far moved on it. */
@@ -124,12 +123,15 @@ export const powerSum = (a: number, b: number) => (a === -Infinity ? b : b === -
 export const strideM = (speed: number, stance: Stance) => (speed / (1.5 + 0.38 * speed)) * (stance === Stance.Crouch ? 0.8 : 1);
 
 /**
- * A step's level for how the body moves (dB, on the surface's own): a sprint louder, a walk as it is, a slow walk (Alt,
- * aiming) quieter, a crouched walk quieter still, a slow crouch hardly heard.
+ * A step's level for how the body moves (dB, on the surface's own), growing with its speed rather than jumping at a
+ * threshold (others' speed is read off their drawn moves, which jitter; a walk at 2.44–3.1 m/s by the weapon,
+ * data/movement.json, sat on the old one): a slow walk (Alt, 1.2–1.6 m/s) 7 dB under a walk (2.3 m/s and up), an aimed
+ * walk (1.9) between; a sprint 3 over; a crouched walk 9 under, a slow crouch 14.
  */
 export function stepDb(speed: number, stance: Stance, sprinting: boolean): number {
-  if (stance === Stance.Crouch) return speed < 1.2 ? -14 : -9;
-  return sprinting ? 3 : speed < SLOW_SPEED ? -7 : 0;
+  const ramp = (lo: number, hi: number) => Math.max(0, Math.min(1, (speed - lo) / (hi - lo)));
+  if (stance === Stance.Crouch) return -14 + 5 * ramp(0.8, 1.5);
+  return sprinting ? 3 : -7 + 7 * ramp(1.6, 2.3);
 }
 
 /** Where a magazine reload's sounds fall (s from its start): out, in, and (from empty) the bolt or slide. */
@@ -639,7 +641,8 @@ export class GameAudio implements AudioSink {
     // A jump to a new place (a respawn, a teleport, a correction's glide) isn't walking.
     if (moved > 3 || moved / dt > MAX_RUN_SPEED) w.acc = 0;
     else {
-      w.speed = pawn.proxy ? w.speed + (speed - w.speed) * Math.min(1, dt * 8) : speed;
+      // (Others' smoothed over a third of a second or so: a step is about that long.)
+      w.speed = pawn.proxy ? w.speed + (speed - w.speed) * Math.min(1, dt * 3) : speed;
       const play = (id: string, db: number) => (own ? this.mine(id, { gainDb: db - 4, reverb: REVERB.steps }) : this.at(id, feet, db));
       if (s.mode === PawnMode.Walk && s.grounded) {
         if (!w.grounded && w.fall >= LAND_SPEED) {

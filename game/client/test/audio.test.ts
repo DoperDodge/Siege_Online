@@ -196,6 +196,9 @@ describe("what's heard where (audio/DESIGN.md §4, §6)", () => {
     expect(stepDb(5, Stance.Stand, true)).toBeGreaterThan(stepDb(3, Stance.Stand, false));
     expect(stepDb(1.9, Stance.Stand, false)).toBeLessThan(stepDb(3, Stance.Stand, false));
     expect(stepDb(1.6, Stance.Crouch, false)).toBeLessThan(stepDb(1.9, Stance.Stand, false));
+    // Every weapon's walk (2.44–3.1 m/s) at full level, and no jump near it: others' speed jitters a little.
+    for (const v of [2.44, 2.6, 2.85, 3.1]) expect(stepDb(v, Stance.Stand, false)).toBe(0);
+    for (let v = 1.5; v < 2.5; v += 0.05) expect(Math.abs(stepDb(v + 0.1, Stance.Stand, false) - stepDb(v, Stance.Stand, false))).toBeLessThanOrEqual(1.01);
   });
 
   it("a reload's sounds fall at its moments: out before in, the bolt after, from empty only", () => {
