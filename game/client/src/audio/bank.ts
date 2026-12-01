@@ -17,6 +17,7 @@ export interface Decoder {
 
 /** Sounds by the order they load in: what's heard most, and first, before the rest; the beds last. */
 const ORDER = ["gun.", "step.", "boom.", "impact.", "reload.", "break.", "melee.", "body.", "hit.", "ui.", "gadget.", "drone.", "rope.", "ladder."];
+/** Fetched and decoded at a time (each waits on the network as much as on decoding: fewer at a time takes far longer). */
 const AT_ONCE = 6;
 /** The first transient: the first sample above this fraction of the take's peak, in its first SCAN_S. */
 const ONSET_FRACTION = 1 / 32;

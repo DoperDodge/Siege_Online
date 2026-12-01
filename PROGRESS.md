@@ -5,6 +5,65 @@ known issues, and what's next.
 
 ---
 
+## Phase 11 — Sound · 🚧 in review (branch `claude/phase-11-audio`, on top of Project Redmond; D-204–D-206)
+
+### What's done
+- **Real sounds, all CC0** (D-204): the gunshots are studio recordings of real guns (The Free Firearm Sound Library),
+  everything else real recordings from Freesound and Kenney's packs: explosions with debris, a real flashbang, full
+  reloads, glass and wood breaking, a sledgehammer on drywall, footsteps, bodies falling, rope, an electric motor for the
+  drones. 110 sounds, 3.1 MB; every source credited in `ASSET_SOURCES.md`.
+- **Every weapon sounds like its kind**:
+  - ten gun voices by calibre and class, each weapon pitched a little;
+  - your own gun up close in stereo; others' close or far by how far away they are (the far ones with the bullet's
+    crack before the boom);
+  - suppressors, pump actions, your cases hitting the floor;
+  - dry fire; reloads with the magazine out, in and the bolt, at the reload's own moments; swaps and the fire-mode switch.
+- **Explosions, destruction and impacts**: each gadget's blast (breach charges, heavy charges, grenades, claymores,
+  Hail's cluster, Rivet's studs, the flashbang with ringing ears and the world gone dull for a few seconds, EMPs, smoke,
+  fire), debris after the big ones, glass, barricades, walls breaking, reinforcements slamming up, bullets meeting
+  concrete, wood, metal, glass and bodies where their marks go.
+- **Footsteps by the floor's look** (wood, concrete, carpet, tile, metal, gravel, grass) and by how you move: sprinting
+  louder, slow or aimed walking quieter, crouched quieter still, standing still silent. Also landings, ladders, ropes,
+  vaults, stance and lean changes, knives, bodies falling.
+- **Gadgets and devices**: a grenade's pin, the throw, a clink at each bounce, devices placed, drones' motors following
+  their speed, the jammer's hum, burn frames sizzling, alarms, your phone ringing under Relay's payload, a defuser's
+  chirps.
+- **Heard through walls** (D-206):
+  - through a wall a sound is quieter and muffled; round by an open door it's clearer and seems to come from the door;
+  - footsteps upstairs come through a wooden floor muffled but clear, straight overhead;
+  - a concrete floor lets little through;
+  - a breach opens a way at once.
+- **In time with what you see** (D-205): your shots sound the frame they're fired, a burst keeping its rhythm at any
+  frame rate; others' shots with their muzzle flash; blasts with their fireball; breaks with their debris.
+- **3D sound**: placed all round you for headphones (HRTF), or plain panning for speakers; a room's reverb indoors;
+  birds and wind outside, a room's tone inside.
+- **Settings** (pause menu, Sound): volume, the hit-tick volume, headphones (HRTF) on or off.
+
+### How to test
+1. `npm run dev` and open any lab (or a match). Click once: a browser starts a page's sound only after a click or a key.
+2. **Range Lab**: fire each weapon (each kind sounds different; a suppressor quieter and duller); fire at the wall
+   ahead and listen for the impact; empty a magazine (dry click) and reload (out, in, the bolt). Walk, crouch-walk, slow
+   walk (Alt) and sprint: the steps change. Walk into the close-quarters room and back.
+3. **Gadget Lab**: throw a frag (the pin, the throw, its bounces, the blast and debris); a stun (ringing, everything
+   muffled for a moment); smoke (it hisses while it lasts).
+4. **Destruction Lab**: reinforce a wall (the slam), break a barricade and a window, blow a breach.
+5. **Millrace, two players online** (the done-when, PLAN §17): one walks upstairs while the other stands below; the
+   steps come through the wooden floors from overhead, muffled. Then stand in a room next to theirs: through the wall
+   they're muffled; with the door open you hear them clearer, from the door. Shots across the building are heard from
+   where they are, quieter through more walls.
+6. The pause menu's Sound section: try the headphones setting both ways, and the volumes.
+
+### Known issues
+- Bots still hear by their old placeholder distances (bots/perceive.ts); the new acoustics are shared, so they can hear
+  through walls the same way in a later change.
+- No voice chat (PLAN §13: optional), no music.
+- A browser without Web Audio is silent (it's in every current browser).
+
+### Next
+Your test of the sound, then the bots hearing by the same acoustics. After that Phase 12, per PLAN §17.
+
+---
+
 ## Project Redmond: making the game its own · 🚧 in progress (branch `claude/project-redmond`; D-183)
 
 The game as it was before this is kept, untouched, on the `siege_online_classic` branch.

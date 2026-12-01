@@ -798,11 +798,15 @@ export class GameAudio implements AudioSink {
     this.flown.set(g.id, from);
   }
 
-  /** The beds: outside's (birds, wind) and a room's tone, crossfaded as you go in and out. */
+  /** The beds: outside's (birds, wind) and a room's tone, crossfaded as you go in and out; one not heard isn't played. */
   private beds(): void {
     const inside = this.indoor;
     const set = (v: Voice | null, id: string, gain: number, lowpass: number): Voice | null => {
-      const voice = v ?? this.engine.play(id, { gain: 0 });
+      if (gain < 0.02) {
+        v?.stop(0.2);
+        return null;
+      }
+      const voice = v && !v.ended ? v : this.engine.play(id, { gain: 0 });
       voice?.set({ gain, lowpassHz: lowpass });
       return voice;
     };

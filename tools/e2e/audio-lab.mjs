@@ -4,7 +4,10 @@
 // frame it was fired in), from your own gun's near take, and its pellet's impact sounds where the mark goes; an empty
 // magazine's dry click; a reload's sounds come at its moments (the magazine out before it's in, the bolt last, the
 // whole within the reload's time); footsteps while walking, quieter crouched, none standing still; a sound placed
-// through a wall is quieter and more muffled than the same in the open; no page errors.
+// through a wall is quieter and more muffled than the same in the open. A frag's pin, throw, bounces where it bounced
+// and blast where it lay (the Gadget Lab); a reinforcement's slam and a breach charge's blast with the wall going (the
+// Destruction Lab: the lab's breach tool cuts the wall without a blast, so the wall's breaking alone); online,
+// another player's shots heard from where they stand. No page errors.
 // Screenshots go to builds/e2e/ (gitignored). Requires `npm run build` first.
 import { spawn } from "node:child_process";
 import { mkdirSync } from "node:fs";
@@ -132,6 +135,103 @@ try {
   result.wall = { behind, open };
   result.checks.quieterThroughAWall = open !== null && (behind === null || behind < open - 15);
   await page.screenshot({ path: join(OUT, "audio-lab.png") });
+  await page.close();
+
+  /** A page of a lab, its sound on and loaded. */
+  const openLab = async (url) => {
+    const ctx = await browser.newContext({ viewport: { width: 640, height: 360 } });
+    const p = await ctx.newPage();
+    p.on("pageerror", (e) => errors.push(String(e)));
+    p.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+    await p.goto(url);
+    await p.waitForFunction(() => window.__lab?.net?.ready, null, { timeout: 30000 });
+    await p.mouse.click(320, 180);
+    await p.waitForFunction(() => {
+      const b = window.__lab.audio?.stats.bank;
+      return b && b.loaded + b.failed === b.files;
+    }, null, { timeout: 60000 });
+    return p;
+  };
+  const logOf = async (p, t0, prefix) => (await p.evaluate(() => window.__lab.audio.log)).filter((v) => v.made >= t0 && v.id.startsWith(prefix));
+  const within = (a, b, m) => !!a && !!b && Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) <= m;
+
+  // A frag (the Gadget Lab, Cleave's): the pin as it comes out, the throw, a clink at each bounce where it bounced,
+  // and its blast where it came to rest, with the debris after.
+  {
+    const g = await openLab(`${BASE}/labs/gadget_lab.html?autotest=1&lowgfx&op=cleave&gadgets=frag`);
+    await g.evaluate(() => window.__lab.teleport(0, 0, 8, 0));
+    await sleep(600);
+    const t0 = await g.evaluate(() => window.__lab.audio.time);
+    await g.keyboard.press("Digit3");
+    await g.waitForFunction(() => window.__lab.net.hand === 1 && window.__lab.net.gAct === 0, null, { timeout: 30000 });
+    await g.evaluate(() => (window.__lab.input = { buttons: 64, pitch: -0.15 }));
+    await g.waitForFunction(() => window.__lab.net.table.some((x) => x.kind === "frag"), null, { timeout: 30000 });
+    await g.evaluate(() => (window.__lab.input = { pitch: -0.15 }));
+    await g.waitForFunction(() => window.__lab.net.table.some((x) => x.kind === "frag" && !(x.flags & 1)), null, { timeout: 30000 });
+    const rest = (await g.evaluate(() => window.__lab.net.table.find((x) => x.kind === "frag"))).pos;
+    await g.waitForFunction(() => !window.__lab.net.table.some((x) => x.kind === "frag"), null, { timeout: 30000 });
+    await sleep(800);
+    const pin = await logOf(g, t0, "gadget.pin");
+    const thrown = await logOf(g, t0, "gadget.throw");
+    const bounces = await logOf(g, t0, "gadget.bounce");
+    const boom = await logOf(g, t0, "boom.grenade");
+    const debris = await logOf(g, t0, "boom.debris");
+    result.frag = { rest, pin: pin.length, thrown: thrown.length, bounces: bounces.map((b) => b.pos?.map((c) => +c.toFixed(1))), boom: boom[0]?.pos, debrisAfterS: debris[0] && boom[0] ? +(debris[0].at - boom[0].at).toFixed(3) : null };
+    result.checks.fragPinAndThrow = pin.length >= 1 && thrown.length === 1 && thrown[0].pos === null && pin[0].made <= thrown[0].made;
+    result.checks.fragBouncesOnItsWay = bounces.length >= 1 && bounces.every((b) => b.pos !== null && b.made >= thrown[0].made);
+    result.checks.fragBlastWhereItLay = boom.length === 1 && within(boom[0].pos, rest, 0.6) && debris.length === 1 && debris[0].at > boom[0].at;
+    await g.close();
+  }
+
+  // The Destruction Lab (Lull's): a reinforcement slams up on its wall; the lab's breach tool, and the wall going.
+  {
+    const d = await openLab(`${BASE}/labs/destruction_lab.html?autotest=1&lowgfx&op=lull`);
+    await d.evaluate(() => window.__lab.teleport(2.2, 0, -5.0, 0));
+    await sleep(800);
+    let t0 = await d.evaluate(() => window.__lab.audio.time);
+    await d.evaluate(() => (window.__lab.input = { buttons: 4 /* Interact */ }));
+    await d.waitForFunction(() => window.__lab.panel("reinforce_2").reinforced !== 0, null, { timeout: 60000, polling: 200 });
+    await d.evaluate(() => (window.__lab.input = null));
+    await sleep(500);
+    const slam = await logOf(d, t0, "reinforce.slam");
+    result.reinforce = slam.map((v) => v.pos?.map((c) => +c.toFixed(1)));
+    result.checks.reinforcementSlams = slam.length === 1 && slam[0].pos !== null && Math.abs(slam[0].pos[2] - -5.9) < 1.5;
+    await d.evaluate(() => window.__lab.teleport(-12, 0, -4.6, 0));
+    await sleep(600);
+    t0 = await d.evaluate(() => window.__lab.audio.time);
+    await d.keyboard.press("KeyG");
+    await d.waitForFunction(() => window.__lab.panel("soft_studs").modified, null, { timeout: 10000, polling: 200 });
+    await sleep(600);
+    const breach = await logOf(d, t0, "boom.");
+    const wall = await logOf(d, t0, "break.wall");
+    result.breach = { booms: breach.map((v) => v.id), wall: wall.length };
+    // (The lab's G cuts the charge's hole itself, no gadget going off: the wall's breaking is heard, no blast, as no
+    // fireball is drawn. A real charge's blast is the frag's path above: fxBus's blast, as it's drawn.)
+    result.checks.labBreachTheWallGoes = wall.length >= 1 && wall[0].pos !== null && breach.length === 0;
+    await d.close();
+  }
+
+  // Online, two pages: B's shots are heard on A from where B is (placed, the close or the far take by the distance).
+  {
+    const a = await openLab(`${BASE}/labs/range_lab.html?online&autotest=1&lowgfx`);
+    const room = (await a.evaluate(() => window.__lab.net)).room;
+    const b = await openLab(`${BASE}/labs/range_lab.html?room=${room}&autotest=1&lowgfx`);
+    await a.waitForFunction(() => window.__lab.net.players.length === 2, null, { timeout: 15000 });
+    await a.evaluate(() => window.__lab.teleport(-4, 0, 20, 0));
+    await b.evaluate(() => window.__lab.teleport(4, 0, 20, 0));
+    await sleep(1500);
+    const t0 = await a.evaluate(() => window.__lab.audio.time);
+    for (let i = 0; i < 3; i++) {
+      await b.evaluate(() => window.__lab.fire());
+      await sleep(400);
+    }
+    await sleep(800);
+    const heard = (await logOf(a, t0, "gun.")).filter((v) => /\.(close|far)$/.test(v.id));
+    result.remote = heard.map((v) => ({ id: v.id, pos: v.pos?.map((c) => +c.toFixed(1)), gainDb: +v.gainDb.toFixed(1) }));
+    result.checks.othersShotsPlacedWhereTheyAre = heard.length >= 3 && heard.every((v) => v.pos !== null && Math.abs(v.pos[0] - 4) < 1.5 && Math.abs(v.pos[2] - 20) < 1.5);
+    await a.close();
+    await b.close();
+  }
   ok = Object.values(result.checks).every(Boolean) && errors.length === 0;
   result.errors = errors.slice(0, 5);
 } catch (e) {
