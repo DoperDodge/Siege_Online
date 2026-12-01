@@ -27,7 +27,8 @@
     "check": "npm run typecheck && npm test && npm run build && npm run test:e2e && npm run test:e2e:art",
     "e2e:setup": "playwright install chromium",
     "art:textures": "node tools/art/textures.mjs",
-    "art:sky": "node tools/art/sky.mjs"
+    "art:sky": "node tools/art/sky.mjs",
+    "audio:build": "node tools/audio/build.mjs"
   },
   "devDependencies": {
     "@types/node": "^22",

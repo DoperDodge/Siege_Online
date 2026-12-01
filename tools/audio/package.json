@@ -1,0 +1,9 @@
+{
+  "name": "redmond-audio-tools",
+  "private": true,
+  "type": "module",
+  "description": "Asset tools for the sound pass (Phase 11): fetch the CC0 recordings and build the game's sound files. Kept out of the root workspaces so CI and the game's install don't need them: run `npm --prefix tools/audio install` once, then `npm run audio:build` from the root (ffmpeg with libmp3lame on the PATH; for the firearm library's .7z, 7z or Python's py7zr).",
+  "dependencies": {
+    "fflate": "0.8.2"
+  }
+}

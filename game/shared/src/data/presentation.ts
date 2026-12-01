@@ -2,6 +2,7 @@
 // from GameData so it is not part of the simulation data hash (a look change never makes a tab refresh).
 import { z } from "zod";
 import millraceArtJson from "../../../../data/maps/millrace/art.json";
+import audioJson from "../../../../data/presentation/audio.json";
 import gunKitJson from "../../../../data/presentation/gun_kit.json";
 import materialsJson from "../../../../data/presentation/materials.json";
 import operatorLooksJson from "../../../../data/presentation/operator_looks.json";
@@ -287,4 +288,105 @@ export function loadArtData(): ArtData {
   const problems = artProblems(data);
   if (problems.length) throw new Error(`art data: ${problems.join("; ")}`);
   return (art = data);
+}
+
+// ---- The sounds (Phase 11, game/client/src/audio/DESIGN.md) ----
+
+/** What a floor sounds like underfoot (audio.json `steps`), and so what a bullet meeting it sounds like. */
+export const STEP_SURFACES = ["wood", "concrete", "carpet", "grass", "gravel", "tile", "metal"] as const;
+export type StepSurface = (typeof STEP_SURFACES)[number];
+/** Where a sound plays (game/client/src/audio/engine.ts): the world (placed, heard through walls), your own gun, the HUD, the beds. */
+export const AUDIO_BUSES = ["world", "own", "ui", "ambience"] as const;
+export type AudioBus = (typeof AUDIO_BUSES)[number];
+/** Each weapon class's reload family: which hands' sounds a magazine reload makes (reload.<family>.out/in/bolt). */
+export const RELOAD_FAMILIES = ["rifle", "smg", "pistol"] as const;
+
+const cc0 = z.literal("CC0 1.0");
+const audioSourceSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("archive"), title: z.string(), author: z.string(), page: z.url(), url: z.url(), sha256: z.string().regex(/^[0-9a-f]{64}$/), license: cc0 }),
+  z.strictObject({ kind: z.literal("kenney"), pack: z.string().regex(/^[a-z0-9-]+$/), title: z.string(), author: z.literal("Kenney"), page: z.url(), license: cc0 }),
+  z.strictObject({ kind: z.literal("freesound"), id: z.number().int().positive(), title: z.string(), author: z.string(), page: z.url(), preview: z.url(), license: cc0 }),
+]);
+const soundTakeSchema = z.strictObject({
+  src: z.string(),
+  /** The file in an archive or pack (a Freesound source is one file). */
+  file: z.string().optional(),
+  /** Where the take starts in the recording and how long it runs (s). */
+  at: z.number().nonnegative(),
+  dur: z.number().positive().max(60),
+  /** A stereo recording made mono: both channels mixed (the default), or one (a spaced pair combs when mixed). */
+  channel: z.enum(["mix", "left", "right"]).optional(),
+});
+export const soundSchema = z.strictObject({
+  takes: z.array(soundTakeSchema).min(1).max(16),
+  channels: z.union([z.literal(1), z.literal(2)]).default(1),
+  /** Each take starts at its first transient (the build trims to it; the game trims a decoder's padding off it too). */
+  align: z.boolean().default(true),
+  /** A seamless loop this many seconds long (tools/audio/build.mjs writes a margin of it either side). */
+  loop: z.number().positive().max(60).optional(),
+  fadeOut: z.number().nonnegative().optional(),
+  highpass: z.number().positive().optional(),
+  lowpass: z.number().positive().optional(),
+  /** Its level (dB) at refM metres; it falls off with distance (inversely) and is gone by maxM. */
+  gainDb: z.number().min(-60).max(12).default(0),
+  refM: z.number().positive().default(1),
+  maxM: z.number().positive().default(50),
+  bus: z.enum(AUDIO_BUSES).default("world"),
+  /** Each play is pitched (and so sped) at random by up to this fraction either way. */
+  pitch: z.number().min(0).max(0.5).default(0.03),
+  /** The most that play at once (the oldest gives way). */
+  voices: z.number().int().positive().max(32).default(8),
+});
+export type SoundDef = z.infer<typeof soundSchema>;
+const gunVoiceSchema = z.strictObject({
+  /** gun.<voice>.near (your own, stereo), .close and .far (everyone else's, by distance). */
+  voice: z.string().regex(/^[a-z0-9_]+$/),
+  /** Pitch (and speed) of its shots against the voice's recordings: a bigger round lower. */
+  pitch: z.number().min(0.5).max(1.5).optional(),
+  /** A pump action: racked after each shot (gun.pump). */
+  pump: z.boolean().optional(),
+});
+export type GunVoice = z.infer<typeof gunVoiceSchema>;
+export const audioSchema = z.strictObject({
+  _doc: z.string(),
+  format: z.strictObject({ rate: z.number().int().min(22050).max(96000), peakDb: z.number().max(0), monoQuality: z.number().int().min(0).max(9), stereoQuality: z.number().int().min(0).max(9) }),
+  sources: z.record(z.string(), audioSourceSchema),
+  sounds: z.record(z.string().regex(/^[a-z0-9_]+(\.[a-z0-9_]+)+$/), soundSchema),
+  weapons: z.record(z.string(), gunVoiceSchema),
+  byClass: all(WEAPON_CLASSES, gunVoiceSchema.extend({ reload: z.enum(RELOAD_FAMILIES) })),
+  steps: z.record(artId, z.enum(STEP_SURFACES)),
+});
+export type AudioData = z.infer<typeof audioSchema>;
+
+/** What's wrong with the sound data (empty: nothing): unknown sources, voices without their sounds, loops too short. */
+export function audioProblems(a: AudioData, textureSets: readonly string[]): string[] {
+  const out: string[] = [];
+  for (const [id, s] of Object.entries(a.sounds)) {
+    s.takes.forEach((t, i) => {
+      const src = a.sources[t.src];
+      if (!src) out.push(`sound ${id} take ${i}: no source "${t.src}"`);
+      else if (src.kind !== "freesound" && !t.file) out.push(`sound ${id} take ${i}: which file in ${t.src}?`);
+      if (s.loop && t.dur < s.loop + 0.02) out.push(`sound ${id} take ${i}: a ${s.loop} s loop needs a longer take`);
+    });
+    if (s.loop && s.takes.length !== 1) out.push(`sound ${id}: a loop has one take`);
+    if (s.bus === "own" && s.channels !== 2) out.push(`sound ${id}: your own gun's sounds are stereo`);
+    if (s.bus === "world" && s.channels !== 1) out.push(`sound ${id}: what's placed in the world is mono`);
+    if (s.refM > s.maxM) out.push(`sound ${id}: refM past maxM`);
+  }
+  const voices = [...Object.values(a.weapons), ...Object.values(a.byClass)].map((w) => w.voice);
+  for (const v of new Set(voices)) for (const layer of ["near", "close", "far"]) if (!a.sounds[`gun.${v}.${layer}`]) out.push(`voice ${v}: no gun.${v}.${layer}`);
+  for (const f of RELOAD_FAMILIES) for (const part of ["out", "in", "bolt"]) if (!a.sounds[`reload.${f}.${f === "pistol" && part === "bolt" ? "slide" : part}`]) out.push(`reload family ${f}: no ${part}`);
+  for (const set of textureSets) if (!a.steps[set]) out.push(`texture set ${set}: no step surface`);
+  for (const set of Object.keys(a.steps)) if (!textureSets.includes(set)) out.push(`steps: no texture set ${set}`);
+  return out;
+}
+
+let audio: AudioData | null = null;
+/** The sound data (data/presentation/audio.json), validated and cross-checked once. */
+export function loadAudioData(): AudioData {
+  if (audio) return audio;
+  const data = audioSchema.parse(audioJson);
+  const problems = audioProblems(data, texturesSchema.parse(texturesJson).sets.map((s) => s.id));
+  if (problems.length) throw new Error(`audio data: ${problems.join("; ")}`);
+  return (audio = data);
 }
