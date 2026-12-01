@@ -257,7 +257,8 @@ export class GameAudio implements AudioSink {
         pos: viaAround ? p.around!.via : pos,
         gainDb: level + extraDb,
         lowpassHz: Math.min(muffle, airHz(d)),
-        reverb: REVERB.world * (0.5 + 0.5 * this.indoor),
+        // (A sound too quiet to hear here isn't worth the room's reverb: it feeds nothing.)
+        reverb: level + extraDb + s.gainDb > -30 ? REVERB.world * (0.5 + 0.5 * this.indoor) : 0,
       },
     };
   }

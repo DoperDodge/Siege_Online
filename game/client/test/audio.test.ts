@@ -164,6 +164,19 @@ describe("sound engine (audio/DESIGN.md §3)", () => {
     expect(s.started![1]).toBeCloseTo(0.08, 6);
   });
 
+  it("feeds only the reverb of where you are (outside, inside, both while going through a door)", async () => {
+    const { eng } = await engine();
+    expect(eng.roomsFed).toEqual([false, true]); // outside to start
+    eng.setRoom(1);
+    expect(eng.roomsFed).toEqual([true, false]);
+    eng.setRoom(0.5);
+    expect(eng.roomsFed).toEqual([true, true]);
+    eng.setRoom(0.97); // a margin: the outside's reverb at 1.7 % stays fed (off under 0.5 %, on over 3 %)
+    expect(eng.roomsFed).toEqual([true, true]);
+    eng.setRoom(1);
+    expect(eng.roomsFed).toEqual([true, false]);
+  });
+
   it("a stun dulls the world at once and brings it back over its seconds", async () => {
     const { eng } = await engine();
     eng.deafen(3);

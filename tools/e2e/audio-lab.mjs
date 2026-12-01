@@ -104,23 +104,28 @@ try {
 
   // Footsteps: walking forward, a step every so often; crouched, quieter; standing still, none. And others' steps are
   // placed where they walk: the Range Lab's strafing dummy's on its wooden track.
-  const walk = async (cmd, ms) => {
+  // Walked a distance, not for a time: a page on a slow machine plays fewer ticks a second than real time (CI's: a 2 s
+  // walk went 2.5 m there).
+  const walk = async (cmd, metres) => {
     await page.evaluate(() => window.__lab.teleport(0, 0, 14, 0)); // off the firing line's painted strip
     await input(null);
     await sleep(400);
     const t = await time();
     await input(cmd);
-    await sleep(ms);
+    if (metres > 0) await page.waitForFunction((m) => window.__lab.net.own.z <= 14 - m, metres, { timeout: 30000, polling: 50 }).catch(() => {});
+    else await sleep(1500);
     await input(null);
+    const end = await time();
     // Your own steps are the ones not placed (a strafing dummy's are placed, on its track).
-    return (await since(t, "step.")).filter((v) => v.pos === null && v.at <= t + ms / 1000 + 0.05);
+    return (await since(t, "step.")).filter((v) => v.pos === null && v.made <= end + 0.05);
   };
-  const walking = await walk({ forward: 1 }, 2000);
-  const crouched = await walk({ forward: 1, stance: 1 }, 2000);
-  const still = await walk({}, 1500);
+  const walking = await walk({ forward: 1 }, 5);
+  const crouched = await walk({ forward: 1, stance: 1 }, 3);
+  const still = await walk({}, 0);
   const mean = (vs) => vs.reduce((a, v) => a + v.gainDb, 0) / Math.max(1, vs.length);
   result.steps = { walking: walking.length, crouched: crouched.length, still: still.length, walkingDb: +mean(walking).toFixed(1), crouchedDb: +mean(crouched).toFixed(1), surface: walking[0]?.id };
-  result.checks.stepsWhileWalking = walking.length >= 4 && walking.length <= 12 && walking.every((v) => v.id === "step.concrete");
+  // 5 m at a walk's stride (about 1.1 m) is four or five steps; 3 m crouched (0.6 m) four or five.
+  result.checks.stepsWhileWalking = walking.length >= 3 && walking.length <= 8 && walking.every((v) => v.id === "step.concrete");
   result.checks.crouchQuieter = crouched.length >= 2 && mean(crouched) < mean(walking) - 3;
   result.checks.noStepsStill = still.length === 0;
   const dummySteps = (await since(0, "step.")).filter((v) => v.pos !== null);

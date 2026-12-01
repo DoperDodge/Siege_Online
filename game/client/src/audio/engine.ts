@@ -101,8 +101,8 @@ export class AudioEngine {
   private readonly ears: BiquadFilterNode;
   private readonly earsGain: GainNode;
   private readonly sendBus: GainNode;
-  private readonly indoor: GainNode;
-  private readonly outdoor: GainNode;
+  /** The two rooms' reverbs: each fed only while it's heard (a convolver fed nothing does no work). */
+  private readonly rooms: { conv: ConvolverNode; gain: GainNode; fed: boolean }[] = [];
   private voices: Voice[] = [];
   /** HRTF panning (headphones) or equal-power (speakers): new voices take it. */
   hrtf = true;
@@ -146,14 +146,14 @@ export class AudioEngine {
       const conv = ctx.createConvolver();
       conv.normalize = false;
       conv.buffer = toBuffer(ctx, impulseResponse(ctx.sampleRate, rt60, opts));
-      const g = ctx.createGain();
-      this.sendBus.connect(conv);
-      conv.connect(g);
-      g.connect(this.ears);
-      return g;
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+      conv.connect(gain);
+      gain.connect(this.ears);
+      this.rooms.push({ conv, gain, fed: false });
     };
-    this.indoor = room(0.75, { predelay: 0.006, damp: 0.6, early: 8, seed: 11 });
-    this.outdoor = room(1.6, { predelay: 0.03, damp: 0.75, early: 3, seed: 23 });
+    room(0.75, { predelay: 0.006, damp: 0.6, early: 8, seed: 11 }); // indoors
+    room(1.6, { predelay: 0.03, damp: 0.75, early: 3, seed: 23 }); // outside
     this.setRoom(0);
   }
 
@@ -166,12 +166,29 @@ export class AudioEngine {
     return this.voices.length;
   }
 
-  /** How much you're inside (0 out, 1 in): the reverb's room. */
+  /**
+   * How much you're inside (0 out, 1 in): the reverb's room, crossfaded. A room not heard isn't fed (its convolution is
+   * the costliest thing running), with a margin so a doorway doesn't switch it on and off.
+   */
   setRoom(indoor: number): void {
     const t = this.ctx.currentTime;
     const k = Math.max(0, Math.min(1, indoor));
-    this.indoor.gain.setTargetAtTime(0.9 * k, t, 0.3);
-    this.outdoor.gain.setTargetAtTime(0.55 * (1 - k), t, 0.3);
+    [0.9 * k, 0.55 * (1 - k)].forEach((level, i) => {
+      const r = this.rooms[i];
+      r.gain.gain.setTargetAtTime(level, t, 0.3);
+      if (level > 0.03 && !r.fed) {
+        this.sendBus.connect(r.conv);
+        r.fed = true;
+      } else if (level < 0.005 && r.fed) {
+        this.sendBus.disconnect(r.conv);
+        r.fed = false;
+      }
+    });
+  }
+
+  /** Which rooms' reverbs are fed (tests). */
+  get roomsFed(): boolean[] {
+    return this.rooms.map((r) => r.fed);
   }
 
   /** A stun's deafness: the world dulled and quieter at once, coming back over `seconds`. */
