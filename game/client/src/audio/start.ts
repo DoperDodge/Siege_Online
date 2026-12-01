@@ -1,6 +1,7 @@
 // Sound for a page (Phase 11, audio/DESIGN.md §3): the context, the sound files loading in the background, and the
-// game's sounds over them. A browser starts a page's sound only after a click or a key, so the first one resumes it;
-// a browser with no Web Audio plays nothing (the page carries on).
+// game's sounds over them. A browser starts a page's sound only after a click or a key, so the first one resumes it,
+// and the files load from then (decoding is work a page starting up shouldn't do for sound it can't play yet; the
+// guns come first, in well under a second); a browser with no Web Audio plays nothing (the page carries on).
 import { loadArtData, loadAudioData } from "@redmond/shared";
 import { SoundBank } from "./bank.js";
 import { AudioEngine } from "./engine.js";
@@ -32,7 +33,11 @@ export function startAudio(host: AudioHost, settings: SoundSettings): GameAudio 
   const engine = new AudioEngine(ctx, data, bank);
   const audio = new GameAudio(engine, data, host, new Surfaces(host.sim.level, loadArtData(), data));
   applySound(audio, settings);
-  void bank.load();
+  const load = () => {
+    if (ctx.state === "running") void bank.load();
+  };
+  ctx.addEventListener("statechange", load);
+  load();
   // Kept for the page's life, not just the first click: a browser can stop a page's sound later (iOS for a call), and
   // the next touch has to start it again.
   const unlock = () => {

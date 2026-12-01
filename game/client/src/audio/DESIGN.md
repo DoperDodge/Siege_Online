@@ -102,8 +102,10 @@ buses:  world, own, ambience → ears (a stun's dulling) ─┐
   is panned by HRTF (headphones), or equal-power for speakers (the setting).
 - **Voices**: each sound has its own limit (`voices`; the oldest gives way); the engine's is 56, past which the oldest
   placed voice gives way. A sound that hasn't loaded is skipped, never queued (late is worse than missing).
-- **The bank** decodes every take at load, a few at a time, guns, steps and blasts first and the beds last. It trims
-  each one-shot's start to its first transient, so a decoder's padding (some keep the encoder's delay) never delays a shot.
+- **The bank** decodes every take once the page's sound is unlocked (§3: the first click or key), a few at a time,
+  guns, steps and blasts first and the beds last. A page starting up doesn't decode sound it can't play yet; on CI a
+  page decoding at its start ran slow enough to miss a scripted 200 ms click. It trims each one-shot's start to its
+  first transient, so a decoder's padding (some keep the encoder's delay) never delays a shot.
 - **A browser starts a page's sound only after a click or a key**: the first one resumes it. A browser without Web
   Audio is silent and nothing else changes.
 - **Settings**: volume, the HUD's ticks, HRTF (pause menu, Sound).

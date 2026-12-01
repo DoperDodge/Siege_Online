@@ -94,11 +94,15 @@ export class SoundBank {
   }
 }
 
-/** Where a one-shot's first transient is (s), less LEAD_S: what any decoder padding before it adds up to. */
+/**
+ * Where a one-shot's first transient is (s), less LEAD_S: what any decoder padding before it adds up to. The peak it's
+ * measured against is its first quarter second's (an aligned take's transient is in it; a long take isn't read through).
+ */
 export function onsetOffset(samples: Float32Array, rate: number): number {
   const n = Math.min(samples.length, Math.round(SCAN_S * rate));
+  const m = Math.min(samples.length, Math.round(0.25 * rate));
   let peak = 0;
-  for (let i = 0; i < samples.length; i++) peak = Math.max(peak, Math.abs(samples[i]));
+  for (let i = 0; i < m; i++) peak = Math.max(peak, Math.abs(samples[i]));
   const limit = peak * ONSET_FRACTION;
   for (let i = 0; i < n; i++) if (Math.abs(samples[i]) > limit) return Math.max(0, i / rate - LEAD_S);
   return 0;

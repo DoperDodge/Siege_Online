@@ -62,10 +62,18 @@ try {
     await page.evaluate(([x, z, y]) => window.__lab.teleport(x, 0, z, y), [x, z, yawDeg]);
     await sleep(600);
   };
-  /** Fire pressed for a moment (a click) looking `look`. */
+  /**
+   * Fire pressed for a moment (a click) looking `look`: held until the page has played two ticks with it down. A press
+   * is held in game time, not wall time (as gadget-lab.mjs's ready()): on CI a page busy loading its sounds (PR #16)
+   * played no tick in a 200 ms press, and the click never happened. How many it played in its first 200 ms is noted.
+   */
+  const clicks = [];
   const click = async (page, look = {}) => {
+    const t0 = await page.evaluate(() => window.__lab.tick);
     await input(page, { ...look, buttons: Btn.Fire });
     await sleep(200);
+    clicks.push((await page.evaluate(() => window.__lab.tick)) - t0);
+    await until(page, (t) => window.__lab.tick >= t + 2, t0, 10000).catch(() => {});
     await input(page, { ...look });
     await sleep(100);
   };
@@ -183,7 +191,7 @@ try {
   await ba.keyboard.press("KeyZ");
   await until(ba, (a) => window.__lab.net.table.some((g) => g.kind === "bailiff_post" && g.flags & a), ACTIVE, 5000).catch(() => {});
   const [post] = await table(ba, "bailiff_post");
-  result.bailiff = { prodOn, prodOff, post: post ?? null, line: await text(ba, ".weapon-state") };
+  result.bailiff = { prodOn, prodOff, post: post ?? null, line: await text(ba, ".weapon-state"), ticksIn200ms: clicks.slice(-2) };
   await ba.screenshot({ path: shot("r3-bailiff-set-down.png") });
   result.checks.bailiffsProdAndSetDown = prodOn.on === true && /PROD ON/.test(prodOn.line) && prodOff === false && !!post && (post.flags & ACTIVE) === ACTIVE && /SET DOWN/.test(result.bailiff.line);
   await ba.close();
