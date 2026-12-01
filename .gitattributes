@@ -19,3 +19,6 @@
 # bandwidth is metered. Keep them small (render/DESIGN.md §2: ≤ 40 MB in all).
 game/client/public/art/** -filter -diff -merge
 game/client/public/art/**/*.json text eol=lf
+# The sound files (Phase 11, D-204) likewise: plain git, small (MP3; game/client/src/audio/DESIGN.md §2).
+game/client/public/audio/** -filter -diff -merge -text
+game/client/public/audio/**/*.json text eol=lf

@@ -60,6 +60,11 @@ export interface Settings {
   graphics: QualitySetting;
   /** Ambient occlusion (Ulo's request after Phase 10): the world darker where surfaces meet (GTAO); costs frame rate. */
   ambientOcclusion: boolean;
+  /** Sound (Phase 11, audio/DESIGN.md): everything's volume and the HUD's hit ticks' (0–1). */
+  masterVolume: number;
+  uiVolume: number;
+  /** Sounds placed all round you for headphones (HRTF), or plain left-right panning for speakers. */
+  hrtf: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -74,6 +79,9 @@ export const DEFAULT_SETTINGS: Settings = {
   rawInput: true,
   graphics: "auto",
   ambientOcclusion: false,
+  masterVolume: 0.8,
+  uiVolume: 0.7,
+  hrtf: true,
   keys: {
     forward: "KeyW",
     back: "KeyS",

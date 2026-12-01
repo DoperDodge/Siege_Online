@@ -389,6 +389,9 @@ Third-person: idle/walk/sprint/crouch/prone locomotion (8-way), stance transitio
 - **Propagation/occlusion:** sound paths through open doors, holes, and destroyed surfaces must be louder than through intact walls — use raycast occlusion + a room/portal graph that updates when surfaces are destroyed (mirror the spirit of Siege X's audio overhaul: players should hear roughly *where* and *in what room* enemies are).
 - Distinct cues: reinforcement, barricade break, drone motor, jammer hum, each gadget, reload, lean rustle, rappel.
 - Sources: CC0 (Freesound CC0, Sonniss GDC bundles) and procedural synthesis; credits in `ASSET_SOURCES.md`.
+  *Built (Phase 11, D-204–D-206): CC0 recordings only, from The Free Firearm Sound Library, Freesound and Kenney
+  (Sonniss's bundles can't be redistributed from a public repository); procedural synthesis only for what really is a
+  tone (devices' beeps, the ringing after a stun) and the rooms' reverb. See `game/client/src/audio/DESIGN.md`.*
 - Optional voice chat (Phase 11+): team + all-chat via WebRTC (Opus), push-to-talk. Needs a TURN relay for some networks (Railway can't host public UDP, so a hosted TURN service would be required).
 
 ---
