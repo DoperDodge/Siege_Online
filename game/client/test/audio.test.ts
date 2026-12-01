@@ -245,31 +245,34 @@ describe("timing (audio/DESIGN.md §5)", () => {
     const shot = (frac: number): SimEvent => ({ kind: "shot", pawnId, seq: 1, slot: 0, weaponId: weapon!.id, shotIdx: 0, pellets: 1, yaw: 0, pitch: 0, origin: [0, 1.6, 0], frac, cone: 0 });
     const DT = 1 / TICK_HZ;
     // A slow page: three ticks a frame (21 fps) for a while (the lead follows the frame rate up).
-    for (let i = 0; i < 80; i++) {
+    const frame = (ticks: (SimEvent[] | null)[], frameS: number) => {
       audio.beginTicks();
-      audio.endTicks(0, 3 * DT);
-    }
-    // Then a frame of three ticks: a shot in the first (halfway in), none in the second, one in the third (a quarter in).
-    audio.beginTicks();
-    audio.ownEvents([shot(0.5)]);
-    audio.ownEvents([]);
-    audio.ownEvents([shot(0.25)]);
-    audio.endTicks(0, 3 * DT);
+      for (const events of ticks) {
+        audio.nextTick(); // every tick (lab.ts tick)
+        if (events) audio.ownEvents(events); // only a tick that did something (an online session's onLocalEvents)
+      }
+      audio.endTicks(0, frameS);
+    };
+    for (let i = 0; i < 80; i++) frame([null, null, null], 3 * DT);
+    // Then a frame of three ticks: a shot in the first (halfway in), none in the second (not reported), one in the third
+    // (a quarter in).
+    frame([[shot(0.5)], null, [shot(0.25)]], 3 * DT);
     const near = eng.log.filter((v) => v.id.endsWith(".near"));
     expect(near).toHaveLength(2);
     expect(near[1].at - near[0].at).toBeCloseTo(2 * DT + (0.25 - 0.5) * DT, 4); // exactly their spacing in game time
     expect(near[0].at).toBeGreaterThanOrEqual(ctx.currentTime); // never in the past
     expect(near[1].at - ctx.currentTime).toBeLessThanOrEqual(3 * DT); // and not more than three ticks late
     // A fast page (a tick a frame): a shot a little ahead of now, by where in its tick it fell.
-    for (let i = 0; i < 80; i++) {
-      audio.beginTicks();
-      audio.endTicks(0, DT);
-    }
-    audio.beginTicks();
-    audio.ownEvents([shot(0.75)]);
-    audio.endTicks(0, DT);
+    for (let i = 0; i < 80; i++) frame([null], DT);
+    frame([[shot(0.75)]], DT);
     const last = eng.log.filter((v) => v.id.endsWith(".near")).at(-1)!;
     expect(last.at - ctx.currentTime).toBeCloseTo(ownLead(DT) - 0.25 * DT, 4);
+    // A shot in the first of three ticks whose others did nothing (online, unreported) is still the first tick's: as
+    // early as the lead allows, not the frame's last tick.
+    for (let i = 0; i < 80; i++) frame([null, null, null], 3 * DT);
+    frame([null, [shot(0)], null], 3 * DT);
+    const lone = eng.log.filter((v) => v.id.endsWith(".near")).at(-1)!;
+    expect(lone.at - ctx.currentTime).toBeCloseTo(ownLead(3 * DT) - 2 * DT, 3);
   });
 });
 

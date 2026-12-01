@@ -4,7 +4,8 @@
 //                                                       └→ send → the rooms' reverb (indoor and outdoor, crossfaded)
 //   buses: world (placed in the world), own (your own gun, not placed), ui (the HUD's ticks), ambience (the beds)
 //   ears: the world's and your gun's buses and the reverb → a lowpass and a gain (a stun dulls them) → master
-//   master: the ears and the HUD's bus → master volume → limiter → speakers
+//   head: what's in your head (the ringing after a stun) → master, past the ears and the HUD's volume
+//   master: the ears, the HUD's bus and the head → master volume → limiter → speakers
 //
 // What a voice's level is (distance, the paths round and through walls) the caller works out (audio/gameAudio.ts):
 // the panners only place it (their own distance model is off), so a sound heard round a door can seem to come from
@@ -44,7 +45,7 @@ export class Voice {
   ended = false;
   constructor(
     readonly id: string,
-    readonly bus: AudioBus,
+    readonly bus: AudioBus | "head",
     private readonly ctx: BaseAudioContext,
     readonly src: AudioBufferSourceNode,
     readonly filter: BiquadFilterNode,
@@ -55,6 +56,8 @@ export class Voice {
     readonly ends: number,
     /** The level it was started at (linear): set() takes changes relative to the sound's own. */
     readonly base: number,
+    /** It loops (a motor, a hum): the last to be let go when there are too many voices. */
+    readonly loop = false,
   ) {}
 
   /** Move a playing voice (a loop on something that moves) and change its level, speed and lowpass, smoothly. */
@@ -92,7 +95,7 @@ export const dbToGain = (db: number) => Math.pow(10, db / 20);
 
 export class AudioEngine {
   readonly master: GainNode;
-  readonly buses: Record<AudioBus, GainNode>;
+  readonly buses: Record<AudioBus | "head", GainNode>;
   private readonly limiter: DynamicsCompressorNode;
   /** What you hear the world through: open, or dulled for a while after a stun (deafen). */
   private readonly ears: BiquadFilterNode;
@@ -136,7 +139,7 @@ export class AudioEngine {
       g.connect(to);
       return g;
     };
-    this.buses = { world: bus(this.ears), own: bus(this.ears), ui: bus(this.master), ambience: bus(this.ears) };
+    this.buses = { world: bus(this.ears), own: bus(this.ears), ui: bus(this.master), ambience: bus(this.ears), head: bus(this.master) };
     // The rooms' reverb: one send, two rooms (a room's tail; outside, a longer sparse one), crossfaded by where you are.
     this.sendBus = ctx.createGain();
     const room = (rt60: number, opts: Parameters<typeof impulseResponse>[2]) => {
@@ -230,15 +233,16 @@ export class AudioEngine {
   }
 
   /** Play a buffer made in code (synth.ts) as a voice of its own. */
-  playBuffer(id: string, buffer: AudioBuffer, bus: AudioBus, o: PlayOptions & { loop?: boolean } = {}): Voice {
+  playBuffer(id: string, buffer: AudioBuffer, bus: AudioBus | "head", o: PlayOptions & { loop?: boolean } = {}): Voice {
     return this.start(id, { buffer, offset: 0 }, bus, 0, !!o.loop, o.loop ? { start: 0, period: buffer.duration } : null, o);
   }
 
-  private start(id: string, take: Take, soundBus: AudioBus, soundDb: number, loop: boolean, window: { start: number; period: number } | null, o: PlayOptions): Voice {
+  private start(id: string, take: Take, soundBus: AudioBus | "head", soundDb: number, loop: boolean, window: { start: number; period: number } | null, o: PlayOptions & { bus?: AudioBus | "head" }): Voice {
     const ctx = this.ctx;
     this.prune();
     if (this.voices.length >= MAX_VOICES) {
-      const victim = this.voices.find((v) => v.bus === "world" && !v.ended) ?? this.voices[0];
+      // The oldest one-shot placed in the world gives way (a loop, a motor or a hum, only if nothing else can).
+      const victim = this.voices.find((v) => v.bus === "world" && !v.loop && !v.ended) ?? this.voices.find((v) => !v.loop && !v.ended) ?? this.voices[0];
       victim.stop();
       this.stats.stolen++;
     }
@@ -283,7 +287,7 @@ export class AudioEngine {
     const at = Math.max(ctx.currentTime, o.at ?? ctx.currentTime);
     const rate = o.rate ?? 1;
     const ends = loop ? Infinity : at + (take.buffer.duration - take.offset) / Math.max(0.25, rate);
-    const v = new Voice(id, busName, ctx, src, filter, gain, panner, send, at, ends, base);
+    const v = new Voice(id, busName, ctx, src, filter, gain, panner, send, at, ends, base, loop);
     src.onended = () => {
       v.ended = true;
       try {

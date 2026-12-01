@@ -33,10 +33,21 @@ export function startAudio(host: AudioHost, settings: SoundSettings): GameAudio 
   const audio = new GameAudio(engine, data, host, new Surfaces(host.sim.level, loadArtData(), data));
   applySound(audio, settings);
   void bank.load();
+  // Kept for the page's life, not just the first click: a browser can stop a page's sound later (iOS for a call), and
+  // the next touch has to start it again.
   const unlock = () => {
     if (ctx.state !== "running") void ctx.resume();
   };
   for (const ev of ["pointerdown", "keydown", "touchend"]) addEventListener(ev, unlock, { capture: true });
+  // Leaving the page: its sound stops; let go for good unless the page may come back (the back button's cache).
+  addEventListener("pagehide", (e) => {
+    audio.dispose();
+    if (e.persisted) void ctx.suspend();
+    else void ctx.close();
+  });
+  addEventListener("pageshow", (e) => {
+    if (e.persisted) unlock();
+  });
   return audio;
 }
 

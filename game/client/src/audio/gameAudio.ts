@@ -234,6 +234,11 @@ export class GameAudio implements AudioSink {
 
   /** A placed sound's level, place and muffling where you are; null if it can't be heard. */
   private heard(id: string, pos: Vec3, extraDb = 0): PlayOptions | null {
+    return this.heardFar(id, pos, extraDb)?.o ?? null;
+  }
+
+  /** …and how far it went to get to you (m: straight, or round by the openings, whichever it's heard by). */
+  private heardFar(id: string, pos: Vec3, extraDb = 0): { o: PlayOptions; d: number } | null {
     const s = this.data.sounds[id];
     if (!s) return null;
     const p = this.paths(pos);
@@ -245,10 +250,13 @@ export class GameAudio implements AudioSink {
     const d = viaAround ? p.around!.distance : p.straight.distance;
     const muffle = viaAround ? aroundHz(p.around!.lossDb) : throughHz(p.straight.lossDb);
     return {
-      pos: viaAround ? p.around!.via : pos,
-      gainDb: level + extraDb,
-      lowpassHz: Math.min(muffle, airHz(d)),
-      reverb: REVERB.world * (0.5 + 0.5 * this.indoor),
+      d,
+      o: {
+        pos: viaAround ? p.around!.via : pos,
+        gainDb: level + extraDb,
+        lowpassHz: Math.min(muffle, airHz(d)),
+        reverb: REVERB.world * (0.5 + 0.5 * this.indoor),
+      },
     };
   }
 
@@ -298,9 +306,14 @@ export class GameAudio implements AudioSink {
     this.tickInFrame = 0;
   }
 
-  /** What one fresh predicted tick did (gathered; played once the frame's ticks are done, each at its moment). */
+  /** A predicted tick starts (every one, events or not: an online session reports only the ticks that had some). */
+  nextTick(): void {
+    this.tickInFrame++;
+  }
+
+  /** What the current fresh predicted tick did (gathered; played once the frame's ticks are done, each at its moment). */
   ownEvents(events: readonly SimEvent[]): void {
-    const tick = this.tickInFrame++;
+    const tick = Math.max(0, this.tickInFrame - 1);
     const mine = this.host.ownPawns();
     for (const e of events) if ("pawnId" in e && mine.includes(e.pawnId)) this.own.push({ e, tick });
   }
@@ -313,7 +326,7 @@ export class GameAudio implements AudioSink {
   endTicks(acc = 0, frameS = DT): void {
     this.frameS += (Math.min(0.1, Math.max(0, frameS)) - this.frameS) * 0.1;
     const lead = ownLead(this.frameS);
-    const n = this.tickInFrame;
+    const n = Math.max(1, this.tickInFrame);
     const now = this.engine.now;
     for (const { e, tick } of this.own) {
       const frac = e.kind === "shot" ? e.frac : 0;
@@ -381,7 +394,7 @@ export class GameAudio implements AudioSink {
         this.mine("emp.zap", { at, gainDb: -8 });
         return;
       case "ping":
-        this.engine.playBuffer("ping", this.synth.chirp, "ui", { at, gainDb: -18, rate: 1.4 });
+        this.engine.playBuffer("ping", this.synth.chirp, "own", { at, gainDb: -18, rate: 1.4 });
         return;
       case "rappelBreach":
         this.mine("body.vault", { at, gainDb: 4 });
@@ -416,13 +429,13 @@ export class GameAudio implements AudioSink {
       this.at(this.suppressedOf(w), from, 0, { rate: v.pitch });
       return;
     }
-    // Close and far takes crossfaded by how far the shot went to you (straight or round).
-    const close = this.heard(`gun.${v.voice}.close`, from);
-    const far = this.heard(`gun.${v.voice}.far`, from);
-    const d = Math.hypot(from[0] - this.listener[0], from[1] - this.listener[1], from[2] - this.listener[2]);
+    // Close and far takes crossfaded by how far the shot went to you (straight, or round by the openings).
+    const close = this.heardFar(`gun.${v.voice}.close`, from);
+    const far = this.heardFar(`gun.${v.voice}.far`, from);
+    const d = (close ?? far)?.d ?? Infinity;
     const k = Math.max(0, Math.min(1, (FAR_M - d) / (FAR_M - CLOSE_M)));
-    if (close && k > 0.01) this.engine.play(`gun.${v.voice}.close`, { ...close, gain: Math.sqrt(k), rate: v.pitch });
-    if (far && k < 0.99) this.engine.play(`gun.${v.voice}.far`, { ...far, gain: Math.sqrt(1 - k), rate: v.pitch });
+    if (close && k > 0.01) this.engine.play(`gun.${v.voice}.close`, { ...close.o, gain: Math.sqrt(k), rate: v.pitch });
+    if (far && k < 0.99) this.engine.play(`gun.${v.voice}.far`, { ...far.o, gain: Math.sqrt(1 - k), rate: v.pitch });
     if (v.pump) this.at("gun.pump", from, -2, { at: this.engine.now + 0.3 });
   }
 
@@ -495,7 +508,8 @@ export class GameAudio implements AudioSink {
           break;
         case "alarm": {
           const key = `alarm:${e.gadget}:${e.pos.join(",")}`;
-          if (e.on) this.startLoop(key, null, e.pos, 30000, this.synth.alarm);
+          // On until the server says it's off (a safety limit past any real one: an off missed while joining).
+          if (e.on) this.startLoop(key, null, e.pos, 180000, this.synth.alarm);
           else this.stopLoop(key);
           break;
         }
@@ -503,10 +517,10 @@ export class GameAudio implements AudioSink {
           // Your phone ringing (stage 3) until it's done or cut; a done upload rings its target's phone, where it is.
           if (e.stage === 3) this.startLoop("phone", "phone.ring", null, (e.ticks / TICK_HZ) * 1000);
           else if (e.stage === 1 || e.stage === 2) this.stopLoop("phone");
-          if (e.stage === 0) this.engine.playBuffer("tablet", this.synth.chirp, "ui", { gainDb: -14 });
+          if (e.stage === 0) this.engine.playBuffer("tablet", this.synth.chirp, "own", { gainDb: -14 });
           break;
         case "hack":
-          if (e.stage !== 2) this.engine.playBuffer("tablet", this.synth.chirp, "ui", { gainDb: -14, rate: e.stage === 1 ? 1.25 : 1 });
+          if (e.stage !== 2) this.engine.playBuffer("tablet", this.synth.chirp, "own", { gainDb: -14, rate: e.stage === 1 ? 1.25 : 1 });
           break;
         case "droneDestroyed": {
           const s = this.host.drawn(e.pawnId);
@@ -522,7 +536,8 @@ export class GameAudio implements AudioSink {
   /** Your ears after a stun: a ringing over everything muffled, fading as it wears off. */
   private stun(seconds: number): void {
     const s = Math.min(6, Math.max(0.5, seconds));
-    this.engine.playBuffer("tinnitus", toBuffer(this.engine.ctx, [tinnitus(this.engine.ctx.sampleRate, s + 0.5)]), "ui", { gainDb: -12 });
+    // In your head: past the dulled ears and past the HUD's own volume.
+    this.engine.playBuffer("tinnitus", toBuffer(this.engine.ctx, [tinnitus(this.engine.ctx.sampleRate, s + 0.5)]), "head", { gainDb: -12 });
     this.engine.deafen(s);
   }
 
@@ -747,7 +762,12 @@ export class GameAudio implements AudioSink {
     if (held) return this.stopLoop(key);
     const extraDb = -14 + 14 * k + (own ? 4 : 0);
     const rate = 0.75 + 0.6 * k;
-    const loop = this.loops.get(key);
+    let loop = this.loops.get(key);
+    // Driven (yours, not placed) or left where it is (placed): when that changes, it starts again as it is now.
+    if (loop && (loop.voice.ended || !!loop.voice.panner === own)) {
+      this.stopLoop(key);
+      loop = undefined;
+    }
     if (!loop) this.startLoop(key, "drone.motor", own ? null : pos, Infinity, undefined, extraDb, rate);
     else {
       loop.pos = pos;
@@ -833,10 +853,13 @@ export class GameAudio implements AudioSink {
    * buffer made in code.
    */
   private startLoop(key: string, id: string | null, pos: Vec3 | null, ms: number, buffer?: AudioBuffer, extraDb = 0, rate = 1): void {
-    if (this.loops.has(key)) {
-      this.loops.get(key)!.until = this.frameTime + ms;
+    const had = this.loops.get(key);
+    // (One whose voice the engine let go, past a limit, is started again.)
+    if (had && !had.voice.ended) {
+      had.until = this.frameTime + ms;
       return;
     }
+    this.loops.delete(key);
     // (A buffer made in code falls off with distance as a phone's ring does.)
     const def = id ?? "phone.ring";
     const h = pos ? this.heard(def, pos, extraDb) : { gainDb: extraDb };
@@ -853,8 +876,9 @@ export class GameAudio implements AudioSink {
   }
 
   private keepLoop(key: string, on: boolean, id: string, pos: Vec3): void {
-    if (on && !this.loops.has(key)) this.startLoop(key, id, pos, Infinity);
-    else if (!on && this.loops.has(key)) this.stopLoop(key);
+    const l = this.loops.get(key);
+    if (on && (!l || l.voice.ended)) this.startLoop(key, id, pos, Infinity);
+    else if (!on && l) this.stopLoop(key);
   }
 
   /** Each placed loop's level and place again (you moved, it moved, a wall went); the timed ones stopped when due. */

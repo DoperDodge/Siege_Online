@@ -1206,6 +1206,8 @@ export async function startLab(o: LabOptions): Promise<void> {
   }
 
   function tick() {
+    // (Each predicted tick counted, events or not: your own sounds are placed by the tick they fell in.)
+    audio?.nextTick();
     snapshotAll();
     tickKick.yaw = tickKick.pitch = 0;
     steerWalk();
