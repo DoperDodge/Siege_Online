@@ -310,6 +310,7 @@ export class FxBus {
       if (from) this.tracer(from, e.end, own, now);
       if (from) this.audio.round(e.pawnId, [from.x, from.y, from.z]);
       if (!e.burst) continue;
+      this.audio.emp(e.end);
       const ball = this.emps.take(now, EMP_MS);
       ball.position.set(e.end[0], e.end[1], e.end[2]);
       ball.scale.setScalar(this.sim.data.gadgets.get(kindId(e.gadget) ?? "")?.emp?.radiusM ?? 1);

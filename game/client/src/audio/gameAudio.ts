@@ -45,6 +45,7 @@ import {
   type ResolvedWeapon,
   type SimEvent,
   type Sim,
+  type SoundPaths,
   type Surface,
   type Vec3,
   type ZoneBox,
@@ -95,6 +96,8 @@ const BLASTS: Record<string, [string, number]> = {
   stud_ring: ["boom.small", -4],
   stud_spine: ["boom.small", -4],
 };
+/** A placed loop's paths to you are worked out again this often (ms): its place follows it every frame. */
+const LOOP_PATHS_MS = 120;
 /** How much of a sound goes to the room's reverb: placed sounds, your own gun, your steps (indoors; half outside). */
 const REVERB = { world: 0.22, own: 0.3, steps: 0.08 } as const;
 
@@ -169,6 +172,8 @@ interface Loop {
   /** When it stops by itself (perf ms), or Infinity. */
   until: number;
   extraDb: number;
+  /** When its paths are next worked out (perf ms). */
+  next: number;
 }
 
 export interface AudioHost {
@@ -207,6 +212,8 @@ export class GameAudio implements AudioSink {
   private amb: { out: Voice | null; in: Voice | null } = { out: null, in: null };
   private readonly synth: Record<"alarm" | "chirp", AudioBuffer>;
   private readonly impactsThisShot = new Map<number, number>();
+  /** This frame's paths to you, by where they start (a burst from one place is worked out once). */
+  private readonly pathCache = new Map<string, SoundPaths>();
 
   constructor(
     readonly engine: AudioEngine,
@@ -229,8 +236,7 @@ export class GameAudio implements AudioSink {
   private heard(id: string, pos: Vec3, extraDb = 0): PlayOptions | null {
     const s = this.data.sounds[id];
     if (!s) return null;
-    const lis = this.listener;
-    const p = this.acoustics.paths(pos, lis);
+    const p = this.paths(pos);
     const straight = distanceDb(p.straight.distance, s.refM, s.maxM) - p.straight.lossDb;
     const around = p.around ? distanceDb(p.around.distance, s.refM, s.maxM) - p.around.lossDb : -Infinity;
     const level = powerSum(straight, around);
@@ -244,6 +250,14 @@ export class GameAudio implements AudioSink {
       lowpassHz: Math.min(muffle, airHz(d)),
       reverb: REVERB.world * (0.5 + 0.5 * this.indoor),
     };
+  }
+
+  /** The paths from `pos` to you, once a frame for each place (to a quarter metre). */
+  private paths(pos: Vec3): SoundPaths {
+    const key = `${Math.round(pos[0] * 4)},${Math.round(pos[1] * 4)},${Math.round(pos[2] * 4)}`;
+    let p = this.pathCache.get(key);
+    if (!p) this.pathCache.set(key, (p = this.acoustics.paths(pos, this.listener)));
+    return p;
   }
 
   /** Play a placed sound if it can be heard. */
@@ -476,13 +490,6 @@ export class GameAudio implements AudioSink {
         case "damageTaken":
           if (this.host.ownPawns().includes(e.pawnId)) this.mine("impact.flesh", { gainDb: -6 });
           break;
-        case "kill":
-        case "down": {
-          if (this.isOwn(e.victimPawn)) break; // your own fall is your prediction's
-          const s = this.host.drawn(e.victimPawn);
-          if (s) this.at("body.fall", [s.x, s.y + 0.3, s.z]);
-          break;
-        }
         case "stunned":
           if (e.ring) this.stun(e.seconds);
           break;
@@ -568,6 +575,7 @@ export class GameAudio implements AudioSink {
     this.frameTime = now;
     const p = camera.position;
     this.listener = [p.x, p.y, p.z];
+    this.pathCache.clear();
     const q = camera.quaternion;
     // The camera looks along −z, with +y up, turned by its quaternion.
     const fwd = rotate([0, 0, -1], q);
@@ -579,7 +587,11 @@ export class GameAudio implements AudioSink {
     this.beds();
     if (dt > 0) {
       for (const pawn of this.host.sim.pawns.values()) this.body(pawn, now, dt);
-      for (const [id, w] of this.walkers) if (w.seen !== now) this.walkers.delete(id);
+      for (const [id, w] of this.walkers)
+        if (w.seen !== now) {
+          this.walkers.delete(id);
+          this.stopLoop(`drone:${id}`); // a drone gone (destroyed, picked up, not drawn) stops
+        }
       this.gadgets();
     }
     this.tickLoops(now);
@@ -755,7 +767,7 @@ export class GameAudio implements AudioSink {
       const d = sim.data.gadgets.get(kindId(g.kind) ?? "");
       const was = this.known.get(g.id);
       const pos: Vec3 = [g.pos[0], g.pos[1], g.pos[2]];
-      if (!was && this.primed && !isFlying(g) && g.owner !== me && d && !d.dropped) this.at("gadget.place", pos, -2);
+      if (!was && this.primed && g.owner !== me && d && !d.dropped) this.at(isFlying(g) ? "gadget.throw" : "gadget.place", pos, -2);
       if (was && isFlying(was) && !isFlying(g)) this.at(d?.use.kind === "throw" ? "gadget.bounce" : "gadget.place", pos, -2);
       if (isFlying(g) && d?.use.kind === "throw") this.flightBounces(g, d, (g.owner === me ? now : render) - g.launchTick);
       // A device burning (a burn frame), or a jammer humming while it's on.
@@ -825,10 +837,12 @@ export class GameAudio implements AudioSink {
       this.loops.get(key)!.until = this.frameTime + ms;
       return;
     }
-    const h = pos ? this.heard(id ?? "jammer.hum", pos, extraDb) : { gainDb: extraDb };
+    // (A buffer made in code falls off with distance as a phone's ring does.)
+    const def = id ?? "phone.ring";
+    const h = pos ? this.heard(def, pos, extraDb) : { gainDb: extraDb };
     const o: PlayOptions = { ...(h ?? { pos, gainDb: -80 }), rate };
     const voice = buffer ? this.engine.playBuffer(key, buffer, pos ? "world" : "own", { ...o, loop: true }) : id ? this.engine.play(id, o) : null;
-    if (voice) this.loops.set(key, { voice, id: id ?? "jammer.hum", pos: pos ?? this.listener, until: this.frameTime + ms, extraDb });
+    if (voice) this.loops.set(key, { voice, id: def, pos: pos ?? this.listener, until: this.frameTime + ms, extraDb, next: this.frameTime + LOOP_PATHS_MS });
   }
 
   private stopLoop(key: string): void {
@@ -854,6 +868,8 @@ export class GameAudio implements AudioSink {
         l.voice.set({ gainDb: l.extraDb });
         continue;
       }
+      if (now < l.next) continue;
+      l.next = now + LOOP_PATHS_MS;
       const h = this.heard(l.id, l.pos, l.extraDb);
       l.voice.set(h ? { pos: h.pos ?? l.pos, gainDb: h.gainDb, lowpassHz: h.lowpassHz } : { gainDb: -90 });
     }
